@@ -1,0 +1,74 @@
+name: Parallel Blender engine proofs
+"on":
+  push:
+    branches: [blender-court-test]
+    paths: ['.github/workflows/blender-engine-proofs.yml']
+permissions:
+  contents: read
+concurrency:
+  group: blender-engine-proofs-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  proof:
+    if: github.repository == 'akylbekovatayasanovich-png/Testst'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 24
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        engine: [eevee, cycles]
+        frame: [8, 113]
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      PROOF_ENGINE: ${{ matrix.engine }}
+      PROOF_FRAME: ${{ matrix.frame }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/blender-runtime/blender-5.3.1-linux-x64.tar.xz
+          key: blender-adopted-5.3.1-linux-x64-32949925325bb85e
+      - run: bash parallel/install_renderer.sh
+      - name: Build and render one original proof frame
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/proof"
+          blender -b --factory-startup --disable-autoexec --threads 4 --python-exit-code 1 --python scripts/build_test_scene.py -- --output "$RUNNER_TEMP/scene.blend"
+          cat > "$RUNNER_TEMP/proof.py" <<'PY'
+          import os
+          from pathlib import Path
+          import bpy
+          assert bpy.app.version[:3] == (5, 3, 1)
+          assert os.environ['GITHUB_REPOSITORY'] == 'akylbekovatayasanovich-png/Testst'
+          assert os.environ['GITHUB_ACTIONS'] == 'true'
+          assert not bpy.data.libraries and not bpy.data.movieclips
+          name = os.environ['PROOF_ENGINE']
+          frame = int(os.environ['PROOF_FRAME'])
+          assert name in ('eevee', 'cycles') and frame in (8, 113)
+          s = bpy.context.scene
+          s.frame_set(frame)
+          s.render.engine = {'eevee': 'BLENDER_EEVEE', 'cycles': 'CYCLES'}[name]
+          s.render.resolution_percentage = 50
+          s.render.image_settings.file_format = 'PNG'
+          s.render.image_settings.color_mode = 'RGB'
+          s.cycles.device = 'CPU'
+          s.cycles.samples = 24
+          s.cycles.use_denoising = True
+          if hasattr(s.eevee, 'taa_render_samples'):
+              s.eevee.taa_render_samples = 16
+          image = Path(os.environ['RUNNER_TEMP']) / 'proof' / f'{name}_{frame:04d}.png'
+          s.render.filepath = str(image)
+          bpy.ops.render.render(write_still=True)
+          assert image.is_file() and image.stat().st_size > 10000
+          PY
+          xvfb-run -a -s '-screen 0 1280x800x24' blender --disable-autoexec --background "$RUNNER_TEMP/scene.blend" --threads 4 --python-exit-code 1 --python "$RUNNER_TEMP/proof.py"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: proof-${{ matrix.engine }}-${{ matrix.frame }}-${{ github.run_id }}
+          if-no-files-found: error
+          retention-days: 1
+          path: ${{ runner.temp }}/proof/*.png

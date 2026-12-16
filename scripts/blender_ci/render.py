@@ -49,7 +49,7 @@ def scene_settings(scene):
             "exposure": scene.view_settings.exposure,
             "gamma": scene.view_settings.gamma,
         },
-        "motion_blur": r.use_motion_blur,
+        "motion_blur": getattr(r, "use_motion_blur", None),
         "motion_blur_shutter": getattr(r, "motion_blur_shutter", None),
         "cycles": {key: getattr(scene.cycles, key) for key in cycle_fields},
         "eevee_render_samples": getattr(getattr(scene, "eevee", None), "taa_render_samples", None),

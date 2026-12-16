@@ -311,6 +311,8 @@ class _Bake:
         return audit_motion(self.rig,self.contacts,start,end)
 
 
+from animation_compat import iter_curves
+
 def animate_actor(rig, ball, *, start=1, end=225, radius=.134, audit=True):
     """Bake once to a fresh, unparented compatible rig in a 25 fps scene."""
     if not 1<=start<=end<=225 or not (0<radius<.3):
@@ -329,13 +331,11 @@ def animate_actor(rig, ball, *, start=1, end=225, radius=.134, audit=True):
         baker.step(t)
     # One solved sample per frame: prevent additional unrequested overshoots.
     for animated in (rig,ball):
-        action=animated.animation_data.action
-        if hasattr(action,'fcurves'):
-            for curve in action.fcurves:
-                if animated==ball and curve.data_path!='location':
-                    continue
-                for point in curve.keyframe_points:
-                    point.interpolation='LINEAR'
+        for curve in iter_curves(animated):
+            if animated==ball and curve.data_path!='location':
+                continue
+            for point in curve.keyframe_points:
+                point.interpolation='LINEAR'
     scene.frame_set(start)
     report={'range':[start,end],'solver':'explicit two-link FK bake',
             'max_reach_fraction':baker.max_reach,'max_pelvis_correction_m':baker.max_floor_correction,

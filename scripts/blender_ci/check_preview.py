@@ -80,7 +80,8 @@ def sha(path):
 def manifest(args, outputs, checks):
     require(re.fullmatch("[0-9a-f]{40}", args.commit), "Invalid git revision")
     settings = json.loads(args.settings.read_text(encoding="utf-8"))
-    require(settings["mode"] == args.mode, "Settings report mode mismatch")
+    expected_mode = "preview" if args.mode == "video" else args.mode
+    require(settings["mode"] == expected_mode, "Settings report mode mismatch")
     validated = {
         "status": "technical-checks-passed",
         "visual_match_review": "not evaluated",

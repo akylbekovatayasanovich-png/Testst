@@ -13,16 +13,17 @@ HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
 for d in (ROOT,HERE,ROOT/'rig',ROOT/'character'): sys.path.insert(0,str(d))
 import court
+from animation_compat import iter_curves
 
 def key(ob, prop, frame):
     ob.keyframe_insert(data_path=prop,frame=frame)
 
 def clean_action(ob, interp='LINEAR'):
-    if ob.animation_data and ob.animation_data.action:
-        for curve in ob.animation_data.action.fcurves:
-            for k in curve.keyframe_points:
-                k.interpolation=interp
-                if interp=='BEZIER': k.handle_left_type=k.handle_right_type='AUTO_CLAMPED'
+    for curve in iter_curves(ob):
+        for k in curve.keyframe_points:
+            k.interpolation=interp
+            if interp=='BEZIER': k.handle_left_type=k.handle_right_type='AUTO_CLAMPED'
+
 
 def camera(scene, name, shots):
     data=bpy.data.cameras.new(name); data.sensor_width=36; data.clip_start=.04; data.clip_end=120
@@ -136,7 +137,7 @@ def build(path, set_only, blue=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     s=bpy.context.scene
     # Render runner may switch for selective Cycles / Eevee equivalence probes.
-    s.render.engine='BLENDER_EEVEE_NEXT'
+    s.render.engine='BLENDER_EEVEE_NEXT' if bpy.app.version < (5, 0, 0) else 'BLENDER_EEVEE'
     s.render.fps=25; s.render.fps_base=1.0; s.frame_start=1; s.frame_end=225
     s.render.resolution_x=1920; s.render.resolution_y=1080; s.render.resolution_percentage=100
     s.render.image_settings.file_format='PNG'; s.render.film_transparent=False

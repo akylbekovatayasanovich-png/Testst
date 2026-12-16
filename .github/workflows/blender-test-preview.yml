@@ -32,7 +32,7 @@ permissions:
 
 concurrency:
   group: blender-example-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   regression:

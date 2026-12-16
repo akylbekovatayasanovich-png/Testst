@@ -19,7 +19,7 @@ def material(name, h, rough=.75, grain=0, scale=75, metallic=0):
         coord=N.new('ShaderNodeTexCoord'); noise=N.new('ShaderNodeTexNoise'); noise.inputs['Scale'].default_value=scale
         L.new(coord.outputs['Object'],noise.inputs['Vector'])
         ramp=N.new('ShaderNodeValToRGB')
-        for e, p, m in zip(ramp.color_ramp.elements,(.22,.8),(.81,1.12)):
+        for e, p, m in zip(ramp.color_ramp.elements,(.22,.8),(.94,1.06)):
             e.position=p; e.color=(*(min(1,c*m) for c in color),1)
         L.new(noise.outputs['Fac'],ramp.inputs[0]); L.new(ramp.outputs[0],bs.inputs['Base Color'])
         bump=N.new('ShaderNodeBump'); bump.inputs['Strength'].default_value=grain; bump.inputs['Distance'].default_value=.014
@@ -60,15 +60,15 @@ def flat_mark(name,center,r,width,a,b,mat):
     return mesh(name,v,[(2*i,2*i+1,2*i+3,2*i+2) for i in range(n)],mat)
 
 def court():
-    wall=material('Cream stucco, granular','e9ce96',.92,.13,17)
+    wall=material( 'Cream stucco, soft grain','f4e0ac',.85,.045,17)
     trim=material('Warm limestone trim','fff2d0',.8,.06)
     plinth=material('Tan masonry base','ae8c61',.91,.18,21)
     deep=material('Dark recessed metal','252739',.46,metallic=.34)
     iron=material('Iron grilles','444253',.42,metallic=.37)
     pane=material('Cool grey-blue glazing','4f7185',.28,metallic=.12)
     frame=material('Painted window wood','c9ac88',.68)
-    green=material('Green court acrylic','139657',.72,.10,105)
-    terracotta=material('Burnt orange court acrylic','ed6028',.76,.11,110)
+    green=material('Green court acrylic','149b51',.72,.10,105)
+    terracotta=material('Burnt orange court acrylic','fc691f',.76,.11,110)
     paint=material('Ivory lining paint','f6edda',.7,.04,120)
     sidewalk=material('Blush paving','bd9b81',.82,.13,35)
     pad=material('Ochre red protective padding','c94327',.86,.07)
@@ -81,16 +81,16 @@ def court():
     for x in (2.27,):
         flat_mark('Key semicircle',(x,0),2.34,.056,-math.pi/2,math.pi/2,paint)
     flat_mark('Midcourt ring',(0,0),2.1,.050,0,math.tau,paint)
-    box('Backdrop paved sidewalk',(0,6.80,-.01),(31,1.16,.11),sidewalk,.018)
+    box('Backdrop paved sidewalk',(4.5,6.80,-.01),(40,1.16,.11),sidewalk,.018)
     for i in range(-29,30):
         box('Paver seam',(i*.52,6.8,.047),(.011,1.12,.004),plinth)
-    box('Stucco facade',(0,7.65,5.8),(31,.95,11.6),wall,.05)
-    box('Foundation band',(0,7.11,.30),(31,.19,.57),plinth,.026)
+    box('Stucco facade',(4.5,7.65,5.8),(40,.95,11.6),wall,.05)
+    box('Foundation band',(4.5,7.11,.30),(40,.19,.57),plinth,.026)
     for z in (.63,3.84,7.51,10.93):
-        box('Continuous limestone cornice',(0,7.08,z),(31,.33,.14),trim,.032)
+        box('Continuous limestone cornice',(4.5,7.08,z),(40,.33,.14),trim,.032)
     for k in range(3):
         z=2.12+k*3.63
-        for j in range(-6,7):
+        for j in range(-6,11):
             x=2.23*j+.2
             box('Inset dark window recess',(x,7.14,z),(1.25,.075,1.66),deep,.036)
             box('Blue glass set back',(x,7.091,z),(1.01,.052,1.41),pane,.01)
@@ -125,6 +125,9 @@ def court():
     box('Foam post sleeve',(x,y,.79),(.39,.42,1.56),pad,.078)
     box('Backboard arm',(x-.75,y,4.49),(1.68,.10,.10),post,.023)
     b=box('Solid warm backboard',(x-1.7,y,4.45),(.111,1.76,1.05),trim,.027)
+    xface=x-1.77
+    for sy in (-.27,.27): box('Backboard target vertical',(xface,y+sy,4.31),(.014,.032,.38),pad,.002)
+    for sz in (4.12,4.50): box('Backboard target horizontal',(xface,y,sz),(.014,.55,.032),pad,.002)
     z=4.00; rx=x-2.05; ry=y; radius=.229
     path('Regulation rim',[(rx+radius*math.cos(i*math.tau/64),ry+radius*math.sin(i*math.tau/64),z) for i in range(64)],.019,pad,True)
     for i in range(12):
@@ -147,7 +150,7 @@ def court():
     return b
 
 def ball():
-    orange=material('Orange basketball pebbled rubber','e67b20',.68,.20,210)
+    orange=material('Orange basketball pebbled rubber','ff8b16',.54,.055,210)
     black=material('Basketball recessed black channels','2a2024',.86)
     radius=.134
     count=72
@@ -176,11 +179,11 @@ def ball():
 def lighting(scene):
     world=bpy.data.worlds.new('Blue midday environment'); scene.world=world; world.use_nodes=True
     nd=world.node_tree.nodes; lk=world.node_tree.links; out=nd.get('World Output')
-    ambient=nd.get('Background'); ambient.inputs['Color'].default_value=(*srgb('b5cef4'),1); ambient.inputs['Strength'].default_value=.32
+    ambient=nd.get('Background'); ambient.inputs['Color'].default_value=(*srgb('b5cef4'),1); ambient.inputs['Strength'].default_value=.46
     sky=nd.new('ShaderNodeBackground'); sky.inputs['Color'].default_value=(*srgb('267ff0'),1); sky.inputs['Strength'].default_value=1
     ray=nd.new('ShaderNodeLightPath'); mix=nd.new('ShaderNodeMixShader')
     lk.new(ray.outputs['Is Camera Ray'],mix.inputs[0]); lk.new(ambient.outputs[0],mix.inputs[1]); lk.new(sky.outputs[0],mix.inputs[2]); lk.new(mix.outputs[0],out.inputs[0])
-    sun=bpy.data.lights.new('Warm high-left sunlight','SUN'); sun.energy=2.3; sun.angle=math.radians(3); sun.color=(1,.89,.72)
-    ob=bpy.data.objects.new('Warm high-left sunlight',sun); bpy.context.collection.objects.link(ob); ob.rotation_euler=Vector((.52,.38,-.77)).to_track_quat('-Z','Y').to_euler()
-    fill=bpy.data.lights.new('Wide cool bounce','AREA'); fill.energy=145; fill.shape='DISK'; fill.size=7; fill.color=(.68,.80,1)
+    sun=bpy.data.lights.new('Warm high-left sunlight','SUN'); sun.energy=3.5; sun.angle=math.radians(4); sun.color=(1,.94,.82)
+    ob=bpy.data.objects.new('Warm high-left sunlight',sun); bpy.context.collection.objects.link(ob); ob.rotation_euler=Vector((.65,.57,-.50)).to_track_quat('-Z','Y').to_euler()
+    fill=bpy.data.lights.new('Wide cool bounce','AREA'); fill.energy=175; fill.shape='DISK'; fill.size=7; fill.color=(.68,.80,1)
     o=bpy.data.objects.new('Wide cool bounce',fill); bpy.context.collection.objects.link(o); o.location=(3,-5,5); o.rotation_euler=(Vector((0,0,.8))-o.location).to_track_quat('-Z','Y').to_euler()

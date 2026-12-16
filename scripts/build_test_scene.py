@@ -115,7 +115,7 @@ def spectator(build_actor, expression, set_sun):
     })
     rig=a['rig']; rig.scale=(.76,.76,.82); rig.location=(-.90,6.18,4.885)
     rig.rotation_euler.z=.055
-    set_sun(a,(-.52,-.38,.77))
+    set_sun(a,(-.65,-.57,.50))
     cap=court.material('Witness hand-knit cap','43776c',.93,.13,55)
     yarn=court.material('Witness woven accent','76a09a',.92,.12,78)
     n=64
@@ -141,7 +141,7 @@ def build(path, set_only, blue=False):
     s.render.fps=25; s.render.fps_base=1.0; s.frame_start=1; s.frame_end=225
     s.render.resolution_x=1920; s.render.resolution_y=1080; s.render.resolution_percentage=100
     s.render.image_settings.file_format='PNG'; s.render.film_transparent=False
-    s.view_settings.view_transform='Standard'; s.view_settings.exposure=-.15; s.view_settings.gamma=1
+    s.view_settings.view_transform='Standard'; s.view_settings.exposure=.18; s.view_settings.gamma=1
     court.court(); court.lighting(s)
     b=court.ball(); animate_ball(b,key_location=set_only); scene_cameras(s); dust_puffs()
     if set_only:
@@ -150,7 +150,7 @@ def build(path, set_only, blue=False):
         from character.actor import BLUE, build_actor, expression, set_sun
         from acting import animate_actor
         actor=build_actor(palette=BLUE if blue else None)
-        set_sun(actor, (-.52,-.38,.77))
+        set_sun(actor, (-.65,-.57,.50))
         audit=animate_actor(actor['rig'], b, start=1, end=225, radius=.134, audit=True)
         s['contact_audit']=json.dumps(audit,default=str)
         spectator(build_actor, expression, set_sun)

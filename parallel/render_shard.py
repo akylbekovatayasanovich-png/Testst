@@ -26,6 +26,10 @@ def run(command, out, window):
     r.use_file_extension=True; r.use_overwrite=False; r.use_placeholder=False
     r.image_settings.file_format='PNG'; r.image_settings.color_mode='RGB'; r.image_settings.color_depth='8'
     s.cycles.device='CPU'
+    s.cycles.samples=64
+    s.cycles.use_adaptive_sampling=True
+    s.cycles.adaptive_threshold=.023
+    s.cycles.use_denoising=True
     if r.engine=='CYCLES':
         r.use_persistent_data=True
     if command=='plan':

@@ -1,0 +1,73 @@
+name: Blender engine runtime smoke test
+
+"on":
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/blender-runtime-smoke.yml"
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'akylbekovatayasanovich-png/Testst'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - name: Install checksummed Blender
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends \
+            libegl1 libgl1 libgl1-mesa-dri libx11-6 libxfixes3 libxi6 libxkbcommon0 \
+            libxrender1 libxxf86vm1 xauth xvfb
+          cd "$RUNNER_TEMP"
+          archive=blender-4.5.3-linux-x64.tar.xz
+          curl --fail --silent --show-error --location --retry 3 \
+            --proto '=https' --proto-redir '=https' --max-time 600 \
+            "https://download.blender.org/release/Blender4.5/$archive" -o "$archive"
+          printf '%s  %s\n' \
+            975c58fcb244273838534bba771e64ad87739216b0f9b39a888531a49a72d845 "$archive" \
+            | sha256sum --check --strict
+          tar -xJf "$archive"
+          printf '%s\n' "$RUNNER_TEMP/blender-4.5.3-linux-x64" >> "$GITHUB_PATH"
+      - name: Verify one generic synthetic frame per renderer
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cat > verify_blender.py <<'PY'
+          import struct
+          from pathlib import Path
+
+          import bpy
+
+          scene = bpy.context.scene
+          scene.render.resolution_x = 256
+          scene.render.resolution_y = 144
+          scene.render.resolution_percentage = 100
+          scene.render.image_settings.file_format = "PNG"
+          scene.cycles.device = "CPU"
+          scene.cycles.samples = 4
+          scene.eevee.taa_render_samples = 4
+          for name in ("CYCLES", "BLENDER_EEVEE_NEXT"):
+              scene.render.engine = name
+              output = Path.cwd() / (name + ".png")
+              scene.render.filepath = str(output)
+              bpy.ops.render.render(write_still=True)
+              with output.open("rb") as stream:
+                  header = stream.read(24)
+              assert header[:8] == b"\x89PNG\r\n\x1a\n"
+              assert struct.unpack(">II", header[16:24]) == (256, 144)
+              print("SMOKE PASS " + name)
+          PY
+          xvfb-run -a -s '-screen 0 1024x768x24' blender --background --factory-startup \
+            --disable-autoexec --threads 4 --python-exit-code 1 --python verify_blender.py
+          {
+            printf '%s\n' "### Blender runtime smoke test"
+            printf '%s\n' "Both engines rendered one neutral 256×144 frame. No project assets or artefacts were uploaded."
+          } >> "$GITHUB_STEP_SUMMARY"

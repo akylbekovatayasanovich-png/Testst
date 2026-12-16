@@ -1,0 +1,157 @@
+name: Blender parallel court preview
+'on':
+  push:
+    branches: [blender-court-test]
+    paths: ['parallel/preview-engine.txt']
+permissions:
+  contents: read
+concurrency:
+  group: blender-parallel-preview-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BLENDER_CI_ALLOWED_REPOSITORY: akylbekovatayasanovich-png/Testst
+  LIBGL_ALWAYS_SOFTWARE: '1'
+jobs:
+  prepare:
+    if: github.repository == 'akylbekovatayasanovich-png/Testst'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      engine: ${{ steps.engine.outputs.value }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Read engine selected after A/B review
+        id: engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine="$(cat parallel/preview-engine.txt)"
+          [[ "$engine" == eevee || "$engine" == cycles ]]
+          echo "value=$engine" >> "$GITHUB_OUTPUT"
+      - name: Test range and manifest verification
+        run: python3 -B parallel/test_assembly.py
+      - name: Cache the verified renderer archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/blender-runtime/blender-5.3.1-linux-x64.tar.xz
+          key: blender-adopted-5.3.1-linux-x64-32949925325bb85e
+      - run: bash parallel/install_renderer.sh
+      - name: Build one immutable original scene
+        env:
+          PREVIEW_ENGINE: ${{ steps.engine.outputs.value }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/original-scene"
+          out="$RUNNER_TEMP/original-scene"
+          blender -b --factory-startup --disable-autoexec --threads 4 --python-exit-code 1             --python scripts/build_test_scene.py -- --output "$out/scene.blend"
+          blender --disable-autoexec -b "$out/scene.blend" --threads 4 --python-exit-code 1             --python parallel/render_shard.py -- plan "$out/settings.json"
+          (cd "$out" && sha256sum scene.blend settings.json > sha256.txt)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: original-scene-${{ github.run_id }}
+          retention-days: 1
+          overwrite: true
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/original-scene/scene.blend
+            ${{ runner.temp }}/original-scene/settings.json
+            ${{ runner.temp }}/original-scene/sha256.txt
+  render:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix:
+        tile: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    env:
+      PREVIEW_ENGINE: ${{ needs.prepare.outputs.engine }}
+      TILE: ${{ matrix.tile }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/blender-runtime/blender-5.3.1-linux-x64.tar.xz
+          key: blender-adopted-5.3.1-linux-x64-32949925325bb85e
+      - run: bash parallel/install_renderer.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: original-scene-${{ github.run_id }}
+          path: ${{ runner.temp }}/original-scene
+      - name: Render and verify assigned absolute frames
+        shell: bash
+        run: |
+          set -euo pipefail
+          s="$RUNNER_TEMP/original-scene"
+          (cd "$s" && sha256sum --check --strict sha256.txt)
+          range="$(python3 parallel/assembly.py range "$TILE")"
+          read -r first last <<< "$range"
+          r="$RUNNER_TEMP/frames"
+          mkdir "$r"
+          xvfb-run -a -s '-screen 0 1920x1080x24' blender -b "$s/scene.blend"             --disable-autoexec --threads 4 --python-exit-code 1             --python parallel/render_shard.py -- render "$r" "$first" "$last"
+          python3 parallel/assembly.py seal "$TILE" "$r" --commit "$GITHUB_SHA" --engine "$PREVIEW_ENGINE" --run-id "$GITHUB_RUN_ID"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: render-tile-${{ matrix.tile }}-${{ github.run_id }}
+          retention-days: 1
+          overwrite: true
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/frames/frame_*.png
+            ${{ runner.temp }}/frames/manifest.json
+  assemble:
+    needs: [prepare, render]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PREVIEW_ENGINE: ${{ needs.prepare.outputs.engine }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - run: bash parallel/install_renderer.sh encode
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: original-scene-${{ github.run_id }}
+          path: ${{ runner.temp }}/original-scene
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: render-tile-*-${{ github.run_id }}
+          path: ${{ runner.temp }}/parts
+          merge-multiple: false
+      - name: Join 225 verified frames and add original sound
+        shell: bash
+        run: |
+          set -euo pipefail
+          s="$RUNNER_TEMP/original-scene"
+          (cd "$s" && sha256sum --check --strict sha256.txt)
+          o="$RUNNER_TEMP/blender-regression"
+          mkdir -p "$o/deliver" "$o/work"
+          python3 parallel/assembly.py join "$RUNNER_TEMP/parts" "$o/work/frames"             --commit "$GITHUB_SHA" --engine "$PREVIEW_ENGINE" --run-id "$GITHUB_RUN_ID" --report "$o/deliver/frame-validation.json"
+          python3 scripts/blender_ci/check_preview.py frames "$o/work/frames"
+          ffmpeg -hide_banner -nostdin -v error -xerror -framerate 25 -start_number 1             -i "$o/work/frames/frame_%04d.png" -frames:v 225 -an             -vf 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p'             -color_range tv -colorspace bt709 -color_primaries bt709 -color_trc iec61966-2-1             -c:v libx264 -preset slow -crf 16 -movflags +faststart "$o/deliver/preview.mp4"
+          ffmpeg -hide_banner -nostdin -v error -xerror -i "$o/deliver/preview.mp4" -map 0:v:0 -f null -
+          python3 scripts/blender_ci/check_preview.py video "$o/deliver/preview.mp4"             --settings "$s/settings.json" --scene "$s/scene.blend" --commit "$GITHUB_SHA" --report "$o/deliver/validation.json"
+          python3 audio/test_foley.py
+          python3 audio/test_mux.py
+          python3 audio/mux_in_actions.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: original-blender-court-preview-${{ github.run_id }}
+          retention-days: 3
+          overwrite: true
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/blender-regression/deliver/preview.mp4
+            ${{ runner.temp }}/blender-regression/deliver/preview_foley.mp4
+            ${{ runner.temp }}/blender-regression/deliver/validation.json
+            ${{ runner.temp }}/blender-regression/deliver/validation_foley.json
+            ${{ runner.temp }}/blender-regression/deliver/frame-validation.json

@@ -1,0 +1,101 @@
+name: Blender example regression
+
+"on":
+  push:
+    branches: [blender-court-test]
+    paths:
+      - ".github/workflows/blender-test-preview.yml"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "9-second regression or two-frame engine comparison"
+        type: choice
+        options:
+          - preview
+          - engine-ab
+        default: engine-ab
+      engine:
+        description: "Choose after reviewing the Eevee / Cycles comparison"
+        type: choice
+        options:
+          - unselected
+          - eevee
+          - cycles
+        default: unselected
+      upload_artifact:
+        description: "Share original test outputs with readers of the selected repository"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender-example-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    if: github.repository == 'akylbekovatayasanovich-png/Testst'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    env:
+      BLENDER_CI_ALLOWED_REPOSITORY: akylbekovatayasanovich-png/Testst
+      PREVIEW_MODE: ${{ github.event_name == 'push' && 'engine-ab' || inputs.mode }}
+      PREVIEW_ENGINE: ${{ inputs.engine || 'unselected' }}
+      LIBGL_ALWAYS_SOFTWARE: "1"
+    steps:
+      - name: Checkout reviewed commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install renderer and encoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install --yes --no-install-recommends \
+            ffmpeg libegl1 libgl1 libgl1-mesa-dri libx11-6 libxfixes3 \
+            libxi6 libxkbcommon0 libxrender1 libxxf86vm1 xauth xvfb
+          work="$RUNNER_TEMP/blender-install"
+          mkdir -p "$work"
+          cd "$work"
+          archive=blender-4.5.3-linux-x64.tar.xz
+          curl --fail --show-error --silent --location --retry 3 \
+            --proto '=https' --proto-redir '=https' --max-time 600 \
+            "https://download.blender.org/release/Blender4.5/$archive" -o "$archive"
+          printf '%s  %s\n' \
+            975c58fcb244273838534bba771e64ad87739216b0f9b39a888531a49a72d845 "$archive" \
+            | sha256sum --check --strict
+          tar -xJf "$archive"
+          printf '%s\n' "$work/blender-4.5.3-linux-x64" >> "$GITHUB_PATH"
+      - name: Check offline artifact validator
+        shell: bash
+        run: python3 scripts/blender_ci/offline_tests.py
+      - name: Build, render and verify the regression example
+        timeout-minutes: 310
+        shell: bash
+        run: bash scripts/blender_ci/run.sh "$PREVIEW_MODE" "$RUNNER_TEMP/blender-regression"
+      - name: Add original procedural effects to the preview
+        if: env.PREVIEW_MODE == 'preview'
+        run: |
+          python3 audio/test_foley.py
+          python3 audio/test_mux.py
+          python3 audio/mux_in_actions.py
+      - name: Upload explicitly authorized original test artifacts
+        if: github.event_name == 'push' || inputs.upload_artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blender-example-${{ env.PREVIEW_MODE }}-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 3
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            ${{ runner.temp }}/blender-regression/deliver/preview.mp4
+            ${{ runner.temp }}/blender-regression/deliver/preview_foley.mp4
+            ${{ runner.temp }}/blender-regression/deliver/validation_foley.json
+            ${{ runner.temp }}/blender-regression/deliver/cycles_0008.png
+            ${{ runner.temp }}/blender-regression/deliver/eevee_0008.png
+            ${{ runner.temp }}/blender-regression/deliver/cycles_0113.png
+            ${{ runner.temp }}/blender-regression/deliver/eevee_0113.png
+            ${{ runner.temp }}/blender-regression/deliver/validation.json

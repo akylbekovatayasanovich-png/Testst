@@ -61,12 +61,22 @@ jobs:
           mkdir -p "$work"
           cd "$work"
           archive=blender-4.5.3-linux-x64.tar.xz
-          curl --fail --show-error --silent --location --retry 3 \
-            --proto '=https' --proto-redir '=https' --max-time 600 \
-            "https://download.blender.org/release/Blender4.5/$archive" -o "$archive"
-          printf '%s  %s\n' \
-            975c58fcb244273838534bba771e64ad87739216b0f9b39a888531a49a72d845 "$archive" \
-            | sha256sum --check --strict
+          digest=975c58fcb244273838534bba771e64ad87739216b0f9b39a888531a49a72d845
+          verified=false
+          for source in https://mirror.blender.org https://download.blender.org; do
+            rm -f -- "$archive"
+            if curl --fail --show-error --silent --location --retry 2 --connect-timeout 15 \
+                --proto '=https' --proto-redir '=https' --max-time 300 \
+                "$source/release/Blender4.5/$archive" -o "$archive" \
+                && printf '%s  %s\n' "$digest" "$archive" | sha256sum --check --strict; then
+              verified=true
+              break
+            fi
+          done
+          if [[ "$verified" != true ]]; then
+            printf '%s\n' 'No official Blender source returned the verified archive.' >&2
+            exit 2
+          fi
           tar -xJf "$archive"
           printf '%s\n' "$work/blender-4.5.3-linux-x64" >> "$GITHUB_PATH"
       - name: Check offline artifact validator

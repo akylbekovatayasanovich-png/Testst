@@ -1,0 +1,108 @@
+name: Blender only missing authorized frames
+'on':
+  push:
+    branches: [blender-recovery-last10]
+    paths: ['parallel/minute-recovery-request.txt']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: blender-minute-missing-only-49986398508
+  cancel-in-progress: false
+env:
+  LIBGL_ALWAYS_SOFTWARE: '1'
+  PYTHONDONTWRITEBYTECODE: '1'
+defaults:
+  run:
+    shell: bash
+jobs:
+  recover:
+    if: github.repository == 'akylbekovatayasanovich-png/Testst' && github.ref == 'refs/heads/blender-recovery-last10' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 130
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        part: [0, 1, 2]
+    env:
+      TILE: '10'
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/blender-runtime/blender-5.3.1-linux-x64.tar.xz
+          key: blender-adopted-5.3.1-linux-x64-32949925325bb85e
+      - run: bash parallel/install_renderer.sh
+      - name: Verify exact failed tile, sealed original ZIP, and preserve saved frames
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B parallel/minute_recovery.py stage "$TILE" "$RUNNER_TEMP/recover"
+      - name: Recheck no concurrent original retry or existing complete tile
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B parallel/minute_recovery.py recheck "$TILE"
+      - name: Render only missing absolute frames using immutable Blender settings
+        timeout-minutes: 100
+        run: |
+          set -euo pipefail
+          p="$RUNNER_TEMP/recover"
+          xvfb-run -a -s '-screen 0 1920x1080x24' \
+            blender --disable-autoexec -b "$p/scene/scene.blend" --threads 4 --python-exit-code 1 \
+            --python parallel/minute_recovery_render.py -- "$TILE" "$p" "$PART"
+          PYTHONPATH=parallel python3 -B -c 'from minute_recovery import export_part; export_part()'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: minute-recovery10-part-${{ matrix.part }}-${{ github.run_id }}
+          retention-days: 4
+          if-no-files-found: error
+          compression-level: 0
+          path: ${{ runner.temp }}/part10-output/
+  seal:
+    needs: recover
+    if: github.repository == 'akylbekovatayasanovich-png/Testst' && github.ref == 'refs/heads/blender-recovery-last10' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      TILE: '10'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact failed tile, sealed original ZIP, and preserve saved frames
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B parallel/minute_recovery.py stage "$TILE" "$RUNNER_TEMP/recover"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: minute-recovery10-part-*-${{ github.run_id }}
+          path: ${{ runner.temp }}/part10-input
+          merge-multiple: false
+      - name: Check every new frame and seal the last part
+        run: |
+          set -euo pipefail
+          command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || { sudo apt-get update && sudo apt-get install -y ffmpeg; }
+          PYTHONPATH=parallel python3 -B -c 'from minute_recovery import import_parts; import_parts()'
+          python3 -B parallel/minute_recovery.py seal 10 "$RUNNER_TEMP/recover" "$RUNNER_TEMP/tile"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: minute-recovered-tile-10-${{ github.run_id }}
+          retention-days: 4
+          overwrite: false
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/tile/tile.mp4
+            ${{ runner.temp }}/tile/manifest.json
+            ${{ runner.temp }}/tile/recovery-receipt.json

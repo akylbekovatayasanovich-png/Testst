@@ -1,0 +1,61 @@
+name: Blender one-runner adaptive benchmark
+'on':
+  push:
+    branches: [blender-benchmark]
+    paths: ['parallel/minute-benchmark-request.txt']
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: blender-one-runner-benchmark-${{ github.repository }}
+  cancel-in-progress: false
+env:
+  PYTHONDONTWRITEBYTECODE: '1'
+  LIBGL_ALWAYS_SOFTWARE: '1'
+defaults:
+  run:
+    shell: bash
+jobs:
+  benchmark:
+    if: github.repository == 'akylbekovatayasanovich-png/Testst' && github.ref == 'refs/heads/blender-benchmark'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ${{ runner.temp }}/blender-runtime/blender-5.3.1-linux-x64.tar.xz
+          key: blender-adopted-5.3.1-linux-x64-32949925325bb85e
+      - run: bash parallel/install_renderer.sh
+      - name: Verify immutable original CI scene and two prior sample stills
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B parallel/minute_benchmark.py stage "$RUNNER_TEMP/render-benchmark"
+      - name: Time six paired stills and one budgeted exploratory trial
+        timeout-minutes: 70
+        run: |
+          set -euo pipefail
+          python3 -B parallel/minute_benchmark.py trial "$RUNNER_TEMP/render-benchmark"
+      - name: Compare complete images, target details and adjacent-frame residual
+        run: |
+          set -euo pipefail
+          python3 -B parallel/minute_benchmark.py assess "$RUNNER_TEMP/render-benchmark"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: original-adaptive-benchmark-${{ github.run_id }}
+          overwrite: true
+          retention-days: 3
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/render-benchmark/comparison/base_*.png
+            ${{ runner.temp }}/render-benchmark/comparison/tuned_*.png
+            ${{ runner.temp }}/render-benchmark/comparison/stress_0938.png
+            ${{ runner.temp }}/render-benchmark/comparison/prior_frame_0008.png
+            ${{ runner.temp }}/render-benchmark/comparison/prior_frame_0938.png
+            ${{ runner.temp }}/render-benchmark/comparison/benchmark-report.json

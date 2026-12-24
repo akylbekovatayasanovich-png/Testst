@@ -1,0 +1,65 @@
+# Renders pieces of a film on 20 runners. The input is encrypted; each runner makes a one-time key pair,
+# publishes the public half as an artifact name and gets the input key back encrypted to it.
+name: inkorama
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["ink/request.json"]
+permissions:
+  contents: read
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: { i: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] }
+    env: { I: "${{ matrix.i }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: n
+        run: echo "n=$(jq --argjson i "$I" '[.list|length-$i,0]|max' ink/request.json)" >> "$GITHUB_OUTPUT"
+      - id: k
+        if: steps.n.outputs.n != '0'
+        run: |
+          umask 077; openssl genpkey -algorithm X25519 -out "$RUNNER_TEMP/k.pem"
+          openssl pkey -in "$RUNNER_TEMP/k.pem" -pubout -outform DER -out "$RUNNER_TEMP/pub.der"
+          echo "pub=$(xxd -p -c 200 "$RUNNER_TEMP/pub.der")" >> "$GITHUB_OUTPUT"
+      - if: steps.n.outputs.n != '0'
+        uses: actions/upload-artifact@v4
+        with: { name: "pub-${{ matrix.i }}-${{ steps.k.outputs.pub }}", path: "${{ runner.temp }}/pub.der", retention-days: 1 }
+      - name: Tools
+        if: steps.n.outputs.n != '0'
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install --break-system-packages -q playwright numpy soundfile scipy opencv-python-headless
+          mkdir -p ~/.cache/inkorama; cd ~/.cache/inkorama; npm init -y > /dev/null; npm i three@0.188.0 @fontsource/poppins@5.3.1 --no-audit --no-fund
+      - name: Get the input
+        if: steps.n.outputs.n != '0'
+        run: |
+          umask 077; T="$RUNNER_TEMP"; K="ink/keys/$GITHUB_RUN_ID/$I"
+          for n in $(seq 240); do git fetch -q --depth 1 origin "$GITHUB_REF" && git cat-file -e "FETCH_HEAD:$K.key" 2>/dev/null && break; sleep 10; done
+          git show "FETCH_HEAD:$K.pub" > "$T/e.der"; git show "FETCH_HEAD:$K.key" > "$T/w"
+          openssl pkeyutl -derive -inkey "$T/k.pem" -peerkey "$T/e.der" -peerform DER | sha256sum | cut -c1-64 > "$T/s"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in "$T/w" -out "$T/p" -pass "file:$T/s"
+          mkdir "$T/x"; openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in ink/bundle.enc -pass "file:$T/p" | tar xz -C "$T/x"
+      - name: Render
+        if: steps.n.outputs.n != '0'
+        timeout-minutes: 300
+        run: |
+          jq -r '.list[] | "\(.[0]) \(.[1])"' ink/request.json > "$RUNNER_TEMP/list"; L=$(wc -l < "$RUNNER_TEMP/list"); J=$(nproc); D="$GITHUB_WORKSPACE/done"; mkdir -p "$D"; cd "$RUNNER_TEMP/x"; pids=()
+          # piece k belongs to runner k%20, so neighbours in a heavy scene are spread over all runners; the processes of a runner share its pieces.
+          # A piece that runs into its time limit is NOT tried again: that cost 80 minutes each. "cloud.py send --missing --piece 10" does it.
+          for j in $(seq 0 $((J-1))); do cp -r film "w$j"
+            ( for ((k=I;k<L;k+=20)); do mkdir "lock$k" 2>/dev/null || continue; read -r a b < <(sed -n "$((k+1))p" "$RUNNER_TEMP/list"); t=$(date +%s)
+                for try in 1 2; do rm -rf "w$j/out"; r=0; timeout -k 20 1500 python3 kit/scripts/render.py "w$j" video --jobs 1 --from "$(python3 -c "print($a/25)")" --to "$(python3 -c "print($b/25)")" > /dev/null || r=$?
+                  if ((r==0)); then mv "w$j/out/picture.mp4" "$D/$(printf %06d_%06d "$a" "$b").mp4"; break; fi; if ((r==124||r==137)); then break; fi; done
+                echo "$a-$b $(( $(date +%s)-t )) s, exit $r"; done ) & pids+=($!)
+          done
+          for p in "${pids[@]}"; do wait "$p"; done
+      - if: always() && steps.n.outputs.n != '0'
+        uses: actions/upload-artifact@v4
+        with: { name: "part-${{ matrix.i }}", path: done/, retention-days: 5, compression-level: 0, if-no-files-found: error }
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/x" "$RUNNER_TEMP/p" "$RUNNER_TEMP/s" "$RUNNER_TEMP/k.pem"

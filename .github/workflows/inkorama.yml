@@ -45,11 +45,12 @@ jobs:
           D="$GITHUB_WORKSPACE/done"
           cd "$RUNNER_TEMP/x"
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core libegl1 libgl1 libopengl0
           python3 -m venv v
           source v/bin/activate
           pip install -q playwright pillow numpy skia-python
           npm ci --prefix B/engine/ink --omit=dev
+          if ! command -v google-chrome; then playwright install --with-deps chromium; fi
           python proof.py
           cp -r done "$D"
       - if: always() && steps.n.outputs.n != '0'

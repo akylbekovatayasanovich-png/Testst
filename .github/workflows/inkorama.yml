@@ -1,0 +1,59 @@
+# Renders pieces of a film on 20 runners. The input is encrypted; each runner makes a one-time key pair,
+# publishes the public half as an artifact name and gets the input key back encrypted to it.
+name: inkorama
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["ink/request.json"]
+permissions:
+  contents: read
+jobs:
+  part:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: { i: [0] }
+    env: { I: "${{ matrix.i }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - id: n
+        run: echo "n=$(jq --argjson i "$I" '[.list|length-$i,0]|max' ink/request.json)" >> "$GITHUB_OUTPUT"
+      - id: k
+        if: steps.n.outputs.n != '0'
+        run: |
+          umask 077; openssl genpkey -algorithm X25519 -out "$RUNNER_TEMP/k.pem"
+          openssl pkey -in "$RUNNER_TEMP/k.pem" -pubout -outform DER -out "$RUNNER_TEMP/pub.der"
+          echo "pub=$(xxd -p -c 200 "$RUNNER_TEMP/pub.der")" >> "$GITHUB_OUTPUT"
+      - if: steps.n.outputs.n != '0'
+        uses: actions/upload-artifact@v4
+        with: { name: "pub-${{ matrix.i }}-${{ steps.k.outputs.pub }}", path: "${{ runner.temp }}/pub.der", retention-days: 1 }
+      - name: Get the input
+        if: steps.n.outputs.n != '0'
+        run: |
+          umask 077; T="$RUNNER_TEMP"; K="ink/keys/$GITHUB_RUN_ID/$I"
+          for n in $(seq 50); do git fetch -q --depth 1 origin "$GITHUB_REF" && git cat-file -e "FETCH_HEAD:$K.key" 2>/dev/null && break; sleep 10; done
+          git show "FETCH_HEAD:$K.pub" > "$T/e.der"; git show "FETCH_HEAD:$K.key" > "$T/w"
+          openssl pkeyutl -derive -inkey "$T/k.pem" -peerkey "$T/e.der" -peerform DER | sha256sum | cut -c1-64 > "$T/s"
+          openssl enc -d -aes-256-cbc -pbkdf2 -in "$T/w" -out "$T/p" -pass "file:$T/s"
+          mkdir "$T/x"; openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in ink/bundle.enc -pass "file:$T/p" | tar xz -C "$T/x"
+      - name: Render
+        if: steps.n.outputs.n != '0'
+        timeout-minutes: 10
+        run: |
+          D="$GITHUB_WORKSPACE/done"
+          cd "$RUNNER_TEMP/x"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+          python3 -m venv v
+          source v/bin/activate
+          pip install -q playwright pillow numpy skia-python
+          npm ci --prefix B/engine/ink --omit=dev
+          python proof.py
+          cp -r done "$D"
+      - if: always() && steps.n.outputs.n != '0'
+        uses: actions/upload-artifact@v4
+        with: { name: "part-${{ matrix.i }}", path: done/, retention-days: 5, compression-level: 0, if-no-files-found: error }
+      - if: always()
+        run: rm -rf "$RUNNER_TEMP/x" "$RUNNER_TEMP/p" "$RUNNER_TEMP/s" "$RUNNER_TEMP/k.pem"

@@ -18,7 +18,7 @@ def obj(x,y,z,w,h,d,col,t='box',rot=0):
   m=ob.modifiers.new('Round','BEVEL');m.width=min(.08,w/5,h/5,d/5);m.segments=4
  else:
   for p in ob.data.polygons:p.use_smooth=True
- mat=b.data.materials.get(col) or b.data.materials.new(col);mat.diffuse_color=tuple((int(col[i:i+2],16)/255)**2.2 for i in [0,2,4])+(1,);mat.roughness=.33;mat.metallic=.42 if col in [M,Y] else .0;ob.data.materials.append(mat);return ob
+ mat=b.data.materials.get(col) or b.data.materials.new(col);mat.diffuse_color=tuple((int(col[i:i+2],16)/255)**2.2 for i in [0,2,4])+(1,);mat.roughness=.33;mat.metallic=.42 if col in [M,Y] else .0;mat.use_nodes=True;bs=mat.node_tree.nodes.get('Principled BSDF');bs.inputs['Base Color'].default_value=mat.diffuse_color;bs.inputs['Metallic'].default_value=mat.metallic;bs.inputs['Roughness'].default_value=.32;ob.data.materials.append(mat);return ob
 def disk(x,y,z,r,c):obj(x,y,z,r,r,.1,c,'cyl',math.pi/2)
 n=int(sys.argv[1])
 if n==0:
